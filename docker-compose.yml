@@ -1,0 +1,46 @@
+# Shared local AI containers, reusable from any project: everything runs on this machine.
+#
+#   make start   Ollama (chat + embedding models) and speech-to-text
+#
+# All values come from .env (see .env.sample). Published ports bind to 127.0.0.1 only.
+# Models are stored once on disk under DATA_DIR. Compose does not expand "~" inside .env values,
+# so start it through `make` (which exports DATA_DIR as an absolute path) rather than directly.
+#
+# Other compose projects can join the "zerocloud" network and reach the containers by name
+# (http://zerocloud-ollama:11434, http://zerocloud-speech2text:8000). See README.md.
+
+name: zerocloud
+
+services:
+  ollama:
+    image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
+    container_name: zerocloud-ollama
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ${DATA_DIR:?Set DATA_DIR in .env}/ollama:/root/.ollama
+    networks:
+      - zerocloud
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # OpenAI-compatible speech-to-text (faster-whisper). Swap STT_IMAGE for a GPU build if you have one.
+  speech2text:
+    image: ${STT_IMAGE:-ghcr.io/speaches-ai/speaches:latest-cpu}
+    container_name: zerocloud-speech2text
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${STT_PORT:-8000}:8000"
+    volumes:
+      - ${DATA_DIR:?Set DATA_DIR in .env}/hf-cache:/home/ubuntu/.cache/huggingface/hub
+    networks:
+      - zerocloud
+
+networks:
+  # A fixed name so other compose projects can attach with `external: true`.
+  zerocloud:
+    name: zerocloud
