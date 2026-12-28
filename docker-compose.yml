@@ -1,17 +1,29 @@
-# Shared local AI containers, reusable from any project: everything runs on this machine.
+# Shared local containers, reusable from any project: everything runs on this machine, so you can test
+# before deploying to a real cloud.
 #
-#   make start   Ollama (chat + embedding models) and speech-to-text
+#   make start         Ollama (chat + embedding models) and speech-to-text       (no profile: the default)
+#   make start-infra   databases, image registry, AWS emulator and dev tools     (profiles below)
+#
+# Profiles (services with a profile only start when asked for, so `make start` stays light):
+#   db        postgres, mysql, mongo, redis
+#   registry  registry, registry-ui
+#   aws       localstack
+#   tools     mailpit, adminer
+#   infra     all of the above
 #
 # All values come from .env (see .env.sample). Published ports bind to 127.0.0.1 only.
-# Models are stored once on disk under DATA_DIR. Compose does not expand "~" inside .env values,
+# Data is stored once on disk under DATA_DIR. Compose does not expand "~" inside .env values,
 # so start it through `make` (which exports DATA_DIR as an absolute path) rather than directly.
 #
 # Other compose projects can join the "zerocloud" network and reach the containers by name
-# (http://zerocloud-ollama:11434, http://zerocloud-speech2text:8000). See README.md.
+# (http://zerocloud-ollama:11434, zerocloud-postgres:5432, zerocloud-registry:5000, ...). See README.md.
 
 name: zerocloud
 
 services:
+  # ---------------------------------------------------------------------------
+  # AI (default, no profile)
+  # ---------------------------------------------------------------------------
   ollama:
     image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
     container_name: zerocloud-ollama
@@ -37,6 +49,202 @@ services:
       - "127.0.0.1:${STT_PORT:-8000}:8000"
     volumes:
       - ${DATA_DIR:?Set DATA_DIR in .env}/hf-cache:/home/ubuntu/.cache/huggingface/hub
+    networks:
+      - zerocloud
+
+  # ---------------------------------------------------------------------------
+  # Databases (profiles: infra, db)
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:18}
+    container_name: zerocloud-postgres
+    profiles: ["infra", "db"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-zerocloud}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-zerocloud}
+      POSTGRES_DB: ${POSTGRES_DB:-zerocloud}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # Each container owns one folder under DATA_DIR: data/ (engine files), init/ (*.sql / *.sh run
+      # once, on the first start with an empty data/), and backups/<database>/ (written by `make db-backup`).
+      # Postgres 18+ keeps its files in /var/lib/postgresql/<major>/docker, so data/ is mounted on the
+      # parent folder. For an older image (postgres:16 or earlier, via POSTGRES_IMAGE) change the target
+      # to /var/lib/postgresql/data, and don't reuse a data folder between major versions.
+      - ${DATA_DIR:?Set DATA_DIR in .env}/postgres/data:/var/lib/postgresql
+      - ${DATA_DIR:?Set DATA_DIR in .env}/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - zerocloud
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  mysql:
+    image: ${MYSQL_IMAGE:-mysql:8.4}
+    container_name: zerocloud-mysql
+    profiles: ["infra", "db"]
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-zerocloud}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-zerocloud}
+      MYSQL_USER: ${MYSQL_USER:-zerocloud}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-zerocloud}
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - ${DATA_DIR:?Set DATA_DIR in .env}/mysql/data:/var/lib/mysql
+      - ${DATA_DIR:?Set DATA_DIR in .env}/mysql/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - zerocloud
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  mongo:
+    image: ${MONGO_IMAGE:-mongo:7}
+    container_name: zerocloud-mongo
+    profiles: ["infra", "db"]
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-zerocloud}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-zerocloud}
+    ports:
+      - "127.0.0.1:${MONGO_PORT:-27017}:27017"
+    volumes:
+      - ${DATA_DIR:?Set DATA_DIR in .env}/mongo/data:/data/db
+      - ${DATA_DIR:?Set DATA_DIR in .env}/mongo/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - zerocloud
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:7-alpine}
+    container_name: zerocloud-redis
+    profiles: ["infra", "db"]
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - ${DATA_DIR:?Set DATA_DIR in .env}/redis/data:/data
+    networks:
+      - zerocloud
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ---------------------------------------------------------------------------
+  # Image registry + web UI (profiles: infra, registry)
+  # Push with:  docker tag my-app localhost:5050/my-app && docker push localhost:5050/my-app
+  # ---------------------------------------------------------------------------
+  registry:
+    image: ${REGISTRY_IMAGE:-registry:2}
+    container_name: zerocloud-registry
+    profiles: ["infra", "registry"]
+    restart: unless-stopped
+    environment:
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+    ports:
+      - "127.0.0.1:${REGISTRY_PORT:-5050}:5000"
+    volumes:
+      - ${DATA_DIR:?Set DATA_DIR in .env}/registry/data:/var/lib/registry
+    networks:
+      - zerocloud
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:5000/v2/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Browse and delete images. Talks to the registry through its own proxy, so no CORS setup is needed.
+  registry-ui:
+    image: ${REGISTRY_UI_IMAGE:-joxit/docker-registry-ui:latest}
+    container_name: zerocloud-registry-ui
+    profiles: ["infra", "registry"]
+    restart: unless-stopped
+    depends_on:
+      - registry
+    environment:
+      SINGLE_REGISTRY: "true"
+      REGISTRY_TITLE: ZeroCloud Registry
+      DELETE_IMAGES: "true"
+      NGINX_PROXY_PASS_URL: http://registry:5000
+    ports:
+      - "127.0.0.1:${REGISTRY_UI_PORT:-5051}:80"
+    networks:
+      - zerocloud
+
+  # ---------------------------------------------------------------------------
+  # AWS emulator (profiles: infra, aws): S3, SQS, SNS, DynamoDB, Lambda, ... all on one port.
+  # Use it with any AWS SDK or CLI:  aws --endpoint-url http://localhost:4566 s3 mb s3://my-bucket
+  # (any non-empty access key and secret work, region us-east-1).
+  # ---------------------------------------------------------------------------
+  localstack:
+    image: ${LOCALSTACK_IMAGE:-localstack/localstack:4.14}
+    container_name: zerocloud-localstack
+    profiles: ["infra", "aws"]
+    restart: unless-stopped
+    environment:
+      # Empty means every service, started on first use. Example: LOCALSTACK_SERVICES=s3,sqs,sns
+      SERVICES: ${LOCALSTACK_SERVICES:-}
+      # Not needed for 4.14, the newest tag that starts without an account token. Tags from 2026.3 on
+      # (including "latest") refuse to start without one (https://app.localstack.cloud).
+      LOCALSTACK_AUTH_TOKEN: ${LOCALSTACK_AUTH_TOKEN:-}
+    ports:
+      - "127.0.0.1:${LOCALSTACK_PORT:-4566}:4566"
+    volumes:
+      - ${DATA_DIR:?Set DATA_DIR in .env}/localstack/data:/var/lib/localstack
+      # Lambda needs the Docker socket, which gives the container full control of Docker on this machine,
+      # so it is off by default. Uncomment only if you need Lambda:
+      # - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - zerocloud
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:4566/_localstack/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  # ---------------------------------------------------------------------------
+  # Developer tools (profiles: infra, tools)
+  # ---------------------------------------------------------------------------
+  # Catches every outgoing mail: SMTP on 1025, inbox in the web UI on 8025. Messages are not kept after a restart.
+  mailpit:
+    image: ${MAILPIT_IMAGE:-axllent/mailpit:latest}
+    container_name: zerocloud-mailpit
+    profiles: ["infra", "tools"]
+    restart: unless-stopped
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    ports:
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
+    networks:
+      - zerocloud
+
+  # Web UI for Postgres and MySQL. Log in with the same user and password as in .env;
+  # the server field is prefilled with the Postgres container (use zerocloud-mysql for MySQL).
+  adminer:
+    image: ${ADMINER_IMAGE:-adminer:latest}
+    container_name: zerocloud-adminer
+    profiles: ["infra", "tools"]
+    restart: unless-stopped
+    environment:
+      ADMINER_DEFAULT_SERVER: zerocloud-postgres
+    ports:
+      - "127.0.0.1:${ADMINER_PORT:-8088}:8080"
     networks:
       - zerocloud
 

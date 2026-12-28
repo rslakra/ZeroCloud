@@ -1,0 +1,40 @@
+# What each model is good for. Read by `make list-models`, `make check-updates` and `make update-models`
+# to fill the "BEST FOR" (and, for models not listed in .env, the "ROLE") column. One model per line:
+#   name|short description|role
+# - name: exactly as written in .env. Ollama's ":latest" tag is left off, so use "llama3.2", not "llama3.2:latest".
+# - role (optional): used only when the model is NOT in one of the .env lists, for example one you pulled by
+#   hand. A model in a .env list always gets that list's role (LLM_MODELS -> chat, EMBEDDING_MODELS ->
+#   embeddings, CODE_MODELS -> code chat/agent, CODE_COMPLETION_MODELS -> autocomplete).
+# A model without a line here still works; its description is just left blank. Add your own lines freely.
+
+# --- Chat / general ---
+llama3.1:8b|General chat and reasoning, 128K context (default chat model)|chat
+llama3.2|Small, fast general chat (the default llama3.2 tag is the 3B model), 128K context|chat
+llama3.2:3b|Small, fast general chat for low-memory machines|chat
+llama3:8b|General chat, older Llama 3 generation, 8K context|chat
+qwen2.5:7b|General chat, strong multilingual and structured output|chat
+
+# --- Embeddings ---
+nomic-embed-text|Text embeddings (768 dims) for search and RAG|embeddings
+mxbai-embed-large|Higher-quality text embeddings (1024 dims) for search and RAG|embeddings
+
+# --- Speech-to-text (faster-whisper) ---
+Systran/faster-whisper-base|Fast speech-to-text, lower accuracy|speech-to-text
+Systran/faster-whisper-small|Speech-to-text transcription (default; good speed / accuracy balance)|speech-to-text
+Systran/faster-whisper-medium|More accurate speech-to-text, slower and needs more memory|speech-to-text
+
+# --- Code chat / edit / agent ---
+qwen2.5-coder:7b|Code chat, explain, refactor, tests: all-rounder, ~8 GB RAM|code chat/agent
+qwen2.5-coder:14b|Stronger code chat and edit, ~16 GB RAM|code chat/agent
+qwen2.5-coder:32b|Strongest Qwen2.5-Coder, ~32 GB RAM|code chat/agent
+deepseek-coder-v2:16b|Code chat with a fast mixture-of-experts model|code chat/agent
+qwen4:35b-a3b|Best overall local coding: huge repos (1M context), UI/frontend|code chat/agent
+qwen3.8:27b|Hard algorithmic logic, deep reasoning, multimodal debugging|code chat/agent
+qwen3-coder-next|Multi-file agent work (Cline, OpenCode, Aider); needs 48-64 GB RAM|code chat/agent
+
+# --- Code autocomplete (fill-in-the-middle) ---
+qwen2.5-coder:1.5b|Tiny, fast editor autocomplete (~1 GB)|autocomplete
+qwen2.5-coder:3b|Autocomplete, a bit more accurate than 1.5b|autocomplete
+starcoder2:3b|Autocomplete in many languages|autocomplete
+qwen3-coder:30b|Autocomplete (FIM) and fast bug fixes, 256K context|autocomplete
+qwen3.5:9b|Entry-level GPUs: inline autocomplete and quick scripts (~8 GB)|autocomplete
